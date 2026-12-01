@@ -10,7 +10,7 @@ import {
 } from './config.js';
 import { daylightAt, formatHour, phaseName } from './daynight.js';
 import { tileHash } from './random.js';
-import { TILE_GRASS, TILE_SAND, TILE_WATER, tileAt } from './world.js';
+import { TILE_GRASS, TILE_PATH, TILE_SAND, TILE_WATER, tileAt } from './world.js';
 
 let lightCanvas = null;
 
@@ -65,10 +65,16 @@ export function drawScene(ctx, state) {
   drawHud(ctx, state);
   if (state.screen === 'title') drawTitleScreen(ctx, state);
   if (state.screen === 'over') drawGameOverScreen(ctx, state);
+  if (state.screen === 'rescued') drawRescuedScreen(ctx, state);
   void camera;
 }
 
-/** The ground: grass in two greens, dirt clearings, the sandy shore and the pond. */
+/**
+ * The ground, laid in layers so the hollow reads as a place, not a grid: broad patches
+ * of grass in four greens dealt by hash, finer mottling over them, tufts and the odd
+ * flower, dirt clearings with pebbles, the worn path to the pond, the sandy shore, and
+ * the pond itself, shimmering.
+ */
 function drawTiles(ctx, state) {
   const { world, camera, time } = state;
   const tx0 = Math.max(0, Math.floor(camera.x / TILE));
@@ -84,31 +90,82 @@ function drawTiles(ctx, state) {
         const shimmer = Math.sin(time * 1.4 + (tx + ty) * 0.9) > 0.55;
         ctx.fillStyle = shimmer ? COLORS.water : COLORS.waterDeep;
         ctx.fillRect(sx, sy, TILE + 1, TILE + 1);
-      } else if (tile === TILE_SAND) {
-        ctx.fillStyle = COLORS.sand;
+        continue;
+      }
+      if (tile === TILE_SAND) {
+        const speck = tileHash(tx, ty, world.seed ^ 0x5eed);
+        ctx.fillStyle = speck > 0.5 ? COLORS.sand : '#d2b672';
         ctx.fillRect(sx, sy, TILE + 1, TILE + 1);
-      } else {
-        ctx.fillStyle = (tx + ty) % 2 === 0 ? COLORS.grassLight : COLORS.grassDark;
+        ctx.fillStyle = 'rgba(146, 118, 70, 0.45)';
+        ctx.beginPath();
+        ctx.arc(sx + 8 + speck * 22, sy + 12 + speck * 14, 1.6, 0, Math.PI * 2);
+        ctx.arc(sx + 30 - speck * 16, sy + 30 - speck * 8, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      if (tile === TILE_PATH) {
+        const worn = tileHash(tx, ty, world.seed ^ 0x2b2b);
+        ctx.fillStyle = worn > 0.5 ? COLORS.path : COLORS.pathDark;
         ctx.fillRect(sx, sy, TILE + 1, TILE + 1);
-        if (tile === 1) {
-          ctx.fillStyle = COLORS.dirt;
+        ctx.fillStyle = 'rgba(96, 74, 46, 0.5)';
+        ctx.beginPath();
+        ctx.arc(sx + 7 + worn * 20, sy + 11, 1.8, 0, Math.PI * 2);
+        ctx.arc(sx + 31 - worn * 14, sy + 29, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      // Grass: a broad patch tone from a coarse hash, a fine tone over it.
+      const patch = tileHash(tx >> 2, ty >> 2, world.seed ^ 0x3f3f);
+      const fine = tileHash(tx, ty, world.seed ^ 0x61ab);
+      const v = patch * 0.62 + fine * 0.38;
+      ctx.fillStyle = v < 0.24 ? '#6d9c46' : v < 0.48 ? '#74a34d' : v < 0.72 ? '#7cab54' : '#85b45e';
+      ctx.fillRect(sx, sy, TILE + 1, TILE + 1);
+      if (tile === 1) {
+        ctx.fillStyle = COLORS.dirt;
+        ctx.beginPath();
+        ctx.ellipse(sx + TILE / 2, sy + TILE / 2, TILE * 0.46, TILE * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(110, 86, 54, 0.55)';
+        ctx.beginPath();
+        ctx.arc(sx + 11 + fine * 16, sy + 15, 1.7, 0, Math.PI * 2);
+        ctx.arc(sx + 29 - fine * 12, sy + 27, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      // A soft darker mottle where the fine hash runs high, so no two tiles agree.
+      if (fine > 0.86) {
+        ctx.fillStyle = 'rgba(52, 84, 34, 0.13)';
+        ctx.beginPath();
+        ctx.ellipse(sx + 12 + fine * 14, sy + 24, 13, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const tuft = tileHash(tx, ty, world.seed ^ 0x7a55);
+      if (tile === TILE_GRASS && tuft > 0.5) {
+        ctx.strokeStyle = tuft > 0.82 ? '#8fbc63' : '#649040';
+        ctx.lineWidth = 2;
+        const gx = sx + 7 + tuft * 20;
+        const gy = sy + TILE - 5;
+        const sway = Math.sin(time * 1.6 + tuft * 9) * 1.6;
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(gx + sway, gy - 10);
+        ctx.moveTo(gx + 5, gy);
+        ctx.lineTo(gx + 5 + sway, gy - 8);
+        ctx.moveTo(gx + 10, gy);
+        ctx.lineTo(gx + 10 + sway * 0.7, gy - 6);
+        ctx.stroke();
+      }
+      // Now and then, flowers: three pinpoints of colour in the grass.
+      const bloom = tileHash(tx, ty, world.seed ^ 0xf10a);
+      if (tile === TILE_GRASS && bloom > 0.9) {
+        const petal = bloom > 0.96 ? '#e88bb0' : bloom > 0.93 ? '#f2e38a' : '#f5f0e0';
+        ctx.fillStyle = petal;
+        const fx = sx + 9 + bloom * 18;
+        const fy = sy + 10 + (bloom - 0.9) * 160;
+        for (const [dx, dy] of [[0, 0], [6, 3], [3, 7]]) {
           ctx.beginPath();
-          ctx.ellipse(sx + TILE / 2, sy + TILE / 2, TILE * 0.46, TILE * 0.4, 0, 0, Math.PI * 2);
+          ctx.arc(fx + dx, fy + dy, 1.9, 0, Math.PI * 2);
           ctx.fill();
-        }
-        const tuft = tileHash(tx, ty, world.seed ^ 0x7a55);
-        if (tile === TILE_GRASS && tuft > 0.55) {
-          ctx.strokeStyle = tuft > 0.85 ? '#87b45c' : '#649040';
-          ctx.lineWidth = 2;
-          const gx = sx + 8 + tuft * 22;
-          const gy = sy + TILE - 6;
-          const sway = Math.sin(time * 1.6 + tuft * 9) * 1.6;
-          ctx.beginPath();
-          ctx.moveTo(gx, gy);
-          ctx.lineTo(gx + sway, gy - 9);
-          ctx.moveTo(gx + 5, gy);
-          ctx.lineTo(gx + 5 + sway, gy - 7);
-          ctx.stroke();
         }
       }
     }
@@ -205,6 +262,7 @@ function drawStanding(ctx, state) {
   for (const s of world.structures) items.push({ y: s.y + 14, draw: () => drawStructure(ctx, state, s) });
   for (const g of creatures.grazers) items.push({ y: g.y, draw: () => drawGrazer(ctx, state, g) });
   for (const h of creatures.hounds) items.push({ y: h.y, draw: () => drawHound(ctx, state, h) });
+  if (state.boat) items.push({ y: state.boat.y + 10, draw: () => drawBoat(ctx, state) });
   items.push({ y: state.player.y, draw: () => drawPlayer(ctx, state) });
   items.sort((a, b) => a.y - b.y);
   for (const item of items) item.draw();
@@ -289,12 +347,15 @@ function drawNode(ctx, state, node) {
     return;
   }
   // Trees: a trunk, then a pine's stacked skirts or an oak's round crown, swaying.
+  // Each tree's phase deals it a slightly different green and, for oaks, a crown size,
+  // so a wood of forty trees is forty trees, not one tree forty times.
   const sway = Math.sin(time * 0.9 + node.phase) * 2.2;
+  const tint = node.phase - Math.floor(node.phase);
   shadow(ctx, sx, sy + 9, 17, 5.5);
   ctx.fillStyle = COLORS.trunk;
   ctx.fillRect(sx - 4 + shake, sy - 16, 8, 24);
   if (node.kind === 'pine') {
-    ctx.fillStyle = COLORS.pineDark;
+    ctx.fillStyle = tint < 0.33 ? COLORS.pineDark : tint < 0.66 ? '#2a5434' : '#33653e';
     const tiers = [[30, -34], [24, -52], [17, -68]];
     for (const [half, top] of tiers) {
       ctx.beginPath();
@@ -304,7 +365,7 @@ function drawNode(ctx, state, node) {
       ctx.closePath();
       ctx.fill();
     }
-    ctx.fillStyle = COLORS.pineLight;
+    ctx.fillStyle = tint < 0.5 ? COLORS.pineLight : '#448552';
     ctx.beginPath();
     ctx.moveTo(sx - 12 + shake + sway, sy - 48);
     ctx.lineTo(sx + shake + sway, sy - 68);
@@ -312,18 +373,19 @@ function drawNode(ctx, state, node) {
     ctx.closePath();
     ctx.fill();
   } else {
-    ctx.fillStyle = COLORS.oakLeafDark;
+    const crown = 0.92 + tint * 0.22;
+    ctx.fillStyle = tint < 0.5 ? COLORS.oakLeafDark : '#527f38';
     ctx.beginPath();
-    ctx.arc(sx - 13 + shake, sy - 34, 16, 0, Math.PI * 2);
-    ctx.arc(sx + 13 + shake, sy - 34, 16, 0, Math.PI * 2);
+    ctx.arc(sx - 13 * crown + shake, sy - 34, 16 * crown, 0, Math.PI * 2);
+    ctx.arc(sx + 13 * crown + shake, sy - 34, 16 * crown, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = COLORS.oakLeaf;
+    ctx.fillStyle = tint < 0.5 ? COLORS.oakLeaf : '#67a047';
     ctx.beginPath();
-    ctx.arc(sx + shake + sway * 0.4, sy - 44, 21, 0, Math.PI * 2);
+    ctx.arc(sx + shake + sway * 0.4, sy - 44, 21 * crown, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#6fa34c';
     ctx.beginPath();
-    ctx.arc(sx - 6 + shake + sway * 0.4, sy - 50, 9, 0, Math.PI * 2);
+    ctx.arc(sx - 6 + shake + sway * 0.4, sy - 50, 9 * crown, 0, Math.PI * 2);
     ctx.fill();
   }
   if (node.hp < node.maxHp) drawHealthPip(ctx, sx, sy - 84, node.hp / node.maxHp);
@@ -391,6 +453,45 @@ function drawStructure(ctx, state, s) {
     ctx.stroke();
     return;
   }
+  if (s.kind === 'signal') {
+    // The signal fire: a stone-ringed pyre on the shore, logs leaned to a point, a tall
+    // flame, and a red pennant on a pole so the shore itself seems to wave at the pond.
+    shadow(ctx, sx, sy + 12, 30, 7);
+    ctx.strokeStyle = '#6d4c2f';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sx + 19, sy + 12);
+    ctx.lineTo(sx + 19, sy - 54);
+    ctx.stroke();
+    ctx.fillStyle = COLORS.scarf;
+    const flutter = Math.sin(time * 6 + s.flicker) * 2.4;
+    ctx.beginPath();
+    ctx.moveTo(sx + 19, sy - 54);
+    ctx.lineTo(sx + 35, sy - 49 + flutter);
+    ctx.lineTo(sx + 19, sy - 43);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = COLORS.rockDark;
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(sx + Math.cos(a) * 21, sy + 7 + Math.sin(a) * 7, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#6d4c2f';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath();
+    ctx.moveTo(sx - 15, sy + 9);
+    ctx.lineTo(sx + 2, sy - 22);
+    ctx.moveTo(sx + 15, sy + 9);
+    ctx.lineTo(sx - 2, sy - 22);
+    ctx.moveTo(sx, sy + 12);
+    ctx.lineTo(sx, sy - 24);
+    ctx.stroke();
+    const breathe = 1 + Math.sin(time * 8 + s.flicker) * 0.09 + Math.sin(time * 21 + s.flicker * 2) * 0.05;
+    drawFlame(ctx, sx, sy - 8, 1.6 * breathe);
+    return;
+  }
   // Campfire: a ring of stones, crossed logs, and a flame that breathes.
   shadow(ctx, sx, sy + 10, 24, 6);
   ctx.fillStyle = COLORS.rockDark;
@@ -430,7 +531,11 @@ function drawFlame(ctx, x, y, scale) {
   }
 }
 
-/** The keeper herself: teal cloak, warm face, and the tool mid-swing when she works. */
+/**
+ * The keeper herself: teal cloak, a red scarf that streams behind her, a mustard hat
+ * with a red band, and the tool mid-swing when she works. The scarf and hat are her
+ * colours — at any distance, that splash of red and gold is how you know it is her.
+ */
 function drawPlayer(ctx, state) {
   const { player, camera, time } = state;
   const sx = player.x - camera.x;
@@ -438,6 +543,15 @@ function drawPlayer(ctx, state) {
   const bob = player.moving ? Math.abs(Math.sin(player.stepPhase)) * 2.4 : Math.sin(time * 2) * 0.7;
   shadow(ctx, sx, sy + 13, 14, 5);
   const flip = Math.cos(player.aimAngle) < 0 ? -1 : 1;
+  // The scarf's tail streams behind her, fluttering as she walks.
+  const flutter = Math.sin(time * 7 + player.stepPhase * 1.4) * 2.2;
+  ctx.fillStyle = COLORS.scarfDark;
+  ctx.beginPath();
+  ctx.moveTo(sx - flip * 6, sy - 10 - bob);
+  ctx.quadraticCurveTo(sx - flip * 17, sy - 8 - bob + flutter, sx - flip * 21, sy - 2 - bob + flutter * 1.4);
+  ctx.quadraticCurveTo(sx - flip * 12, sy - 3 - bob, sx - flip * 6, sy - 3 - bob);
+  ctx.closePath();
+  ctx.fill();
   // The tool arm swings an arc off her aim side while swingT runs down.
   if (player.swingT > 0) {
     const swing = 1 - player.swingT / 0.18;
@@ -467,14 +581,27 @@ function drawPlayer(ctx, state) {
   ctx.fill();
   ctx.fillStyle = COLORS.cloakDark;
   ctx.fillRect(sx - 11, sy + 6 - bob, 22, 4);
+  // The scarf's wrap around her neck, over the cloak.
+  ctx.fillStyle = COLORS.scarf;
+  roundRect(ctx, sx - 8.5, sy - 12.5 - bob, 17, 5.5, 2.5);
+  ctx.fill();
   ctx.fillStyle = COLORS.skin;
   ctx.beginPath();
   ctx.arc(sx + flip * 2, sy - 17 - bob, 7.4, 0, Math.PI * 2);
   ctx.fill();
+  // A fringe of hair at the sides, then the hat: a wide mustard brim, a red band, a dome.
   ctx.fillStyle = COLORS.hair;
+  ctx.fillRect(sx + flip * 2 - 8, sy - 19 - bob, 3.4, 6);
+  ctx.fillRect(sx + flip * 2 + 4.6, sy - 19 - bob, 3.4, 6);
+  ctx.fillStyle = COLORS.hat;
   ctx.beginPath();
-  ctx.arc(sx + flip * 2, sy - 19.5 - bob, 7.4, Math.PI, Math.PI * 2);
+  ctx.ellipse(sx + flip * 2, sy - 21.5 - bob, 11.5, 3.6, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.beginPath();
+  ctx.arc(sx + flip * 2, sy - 21.5 - bob, 7, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = COLORS.hatBand;
+  ctx.fillRect(sx + flip * 2 - 7, sy - 23.4 - bob, 14, 2.8);
   ctx.fillStyle = '#2b2b26';
   ctx.beginPath();
   ctx.arc(sx + flip * 4.6, sy - 16.6 - bob, 1.3, 0, Math.PI * 2);
@@ -556,13 +683,86 @@ function drawGrazer(ctx, state, grazer) {
   ctx.fill();
 }
 
-/** Chips and sparks: small squares with gravity, already aged by the world update. */
+/**
+ * The rescue boat: a dark hull and a pale sail crossing the pond at dawn, a lantern
+ * burning at its bow. It faces the way it travels and bobs as it comes.
+ */
+function drawBoat(ctx, state) {
+  const { camera, time } = state;
+  const boat = state.boat;
+  const sx = boat.x - camera.x;
+  const sy = boat.y - camera.y + Math.sin(time * 2.1) * 1.6;
+  if (sx < -90 || sy < -90 || sx > VIEW_WIDTH + 90 || sy > VIEW_HEIGHT + 90) return;
+  const dir = Math.sign(boat.to.x - boat.from.x) || 1;
+  shadow(ctx, sx, sy + 12, 30, 6);
+  // The wake: two pale strokes trailing the hull.
+  ctx.strokeStyle = 'rgba(230, 240, 248, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(sx - dir * 24, sy + 8);
+  ctx.lineTo(sx - dir * 44, sy + 12);
+  ctx.moveTo(sx - dir * 24, sy + 12);
+  ctx.lineTo(sx - dir * 40, sy + 17);
+  ctx.stroke();
+  // Mast and sail first, so the hull overlaps their feet.
+  ctx.strokeStyle = '#4a3826';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy + 2);
+  ctx.lineTo(sx, sy - 40);
+  ctx.stroke();
+  ctx.fillStyle = '#ece4cd';
+  ctx.beginPath();
+  ctx.moveTo(sx + 2, sy - 38);
+  ctx.quadraticCurveTo(sx + dir * 20, sy - 20, sx + 2, sy - 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#d9cdb2';
+  ctx.beginPath();
+  ctx.moveTo(sx - 2, sy - 34);
+  ctx.lineTo(sx - dir * 13, sy - 6);
+  ctx.lineTo(sx - 2, sy - 6);
+  ctx.closePath();
+  ctx.fill();
+  // The hull: a long dark crescent with a rim of worn wood.
+  ctx.fillStyle = '#33302e';
+  ctx.beginPath();
+  ctx.moveTo(sx - 30, sy);
+  ctx.lineTo(sx + 30, sy);
+  ctx.quadraticCurveTo(sx + 22, sy + 13, sx, sy + 14);
+  ctx.quadraticCurveTo(sx - 22, sy + 13, sx - 30, sy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#6d4c2f';
+  ctx.fillRect(sx - 30, sy - 2.5, 60, 4);
+  // The bow lantern: the boat's own small fire, answering the signal's.
+  const glow = ctx.createRadialGradient(sx + dir * 27, sy - 6, 0.5, sx + dir * 27, sy - 6, 11);
+  glow.addColorStop(0, 'rgba(255, 201, 92, 0.75)');
+  glow.addColorStop(1, 'rgba(255, 201, 92, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(sx + dir * 27, sy - 6, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd98a';
+  ctx.beginPath();
+  ctx.arc(sx + dir * 27, sy - 6, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Chips and sparks: small squares with gravity, already aged by the world update.
+ *  Smoke rides the same list flagged float, and is drawn as a soft round puff. */
 function drawParticles(ctx, state) {
   const { world, camera } = state;
   for (const p of world.particles) {
     ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
     ctx.fillStyle = p.color;
-    ctx.fillRect(p.x - camera.x - p.size / 2, p.y - camera.y - p.size / 2, p.size, p.size);
+    if (p.float) {
+      ctx.beginPath();
+      ctx.arc(p.x - camera.x, p.y - camera.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillRect(p.x - camera.x - p.size / 2, p.y - camera.y - p.size / 2, p.size, p.size);
+    }
   }
   ctx.globalAlpha = 1;
 }
@@ -652,7 +852,7 @@ function drawLighting(ctx, state) {
  * Without this pass the hounds would drown in the overlay they are meant to haunt.
  */
 function drawNightLife(ctx, state) {
-  const { clock, camera, creatures, time } = state;
+  const { world, clock, camera, creatures, time } = state;
   const daylight = daylightAt(clock.hour);
   if (daylight > 0.55) return;
   const strength = 1 - daylight / 0.55;
@@ -688,6 +888,30 @@ function drawNightLife(ctx, state) {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  // Ember wisps: motes of light that drift and circle inside each fire's glow, slow
+  // as ash on a still night. They belong to the flames, not the field.
+  for (const s of world.structures) {
+    const radius = LIGHT_RADII[s.kind] ?? 0;
+    if (radius === 0) continue;
+    for (let i = 0; i < 5; i += 1) {
+      const angle = time * (0.22 + i * 0.045) + i * 1.256 + s.flicker;
+      const orbit = radius * (0.3 + 0.13 * Math.sin(i * 7.3 + s.flicker));
+      const x = s.x - camera.x + Math.cos(angle) * orbit;
+      const y = s.y - camera.y + Math.sin(angle * 1.3) * orbit * 0.38 - 16 + Math.sin(time * 0.9 + i * 2.0) * 5;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 1.7 + i * 2.4 + s.flicker);
+      const glow = ctx.createRadialGradient(x, y, 0.5, x, y, 7);
+      glow.addColorStop(0, `rgba(255, 196, 96, ${(0.28 + 0.3 * pulse) * strength})`);
+      glow.addColorStop(1, 'rgba(255, 196, 96, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 226, 160, ${(0.5 + 0.4 * pulse) * strength})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 }
 
 /** Rain: slanted streaks dealt from fixed hashes, so every frame agrees with the last. */
@@ -708,7 +932,7 @@ function drawRain(ctx, state) {
 
 /** Mist: slow white banks drifting over the grass, thinning sight to a few tiles. */
 function drawMist(ctx, state) {
-  ctx.fillStyle = 'rgba(226, 232, 238, 0.13)';
+  ctx.fillStyle = 'rgba(226, 232, 238, 0.16)';
   for (let i = 0; i < 7; i += 1) {
     const baseX = tileHash(i, 11, 517) * VIEW_WIDTH;
     const y = tileHash(i, 13, 517) * VIEW_HEIGHT;
@@ -777,10 +1001,22 @@ function drawHud(ctx, state) {
   drawSkyDisc(ctx, 512, 37, daylight);
   drawText(ctx, `Day ${clock.day} · ${formatHour(clock.hour)} · ${phaseName(clock.hour)}`, 534, 37, { size: 14.5, bold: true });
   drawText(ctx, clock.weather === 'rain' ? 'Rain' : clock.weather === 'mist' ? 'Mist' : 'Clear', 780, 37, { size: 12.5, color: COLORS.textDim, align: 'right' });
-  // The pack: four slots along the bottom centre.
+  // The goal, always on screen: the one way out of the hollow.
+  panel(ctx, 396, 68, 488, 30);
+  drawFlame(ctx, 416, 90, 0.34);
+  const signal = state.world.structures.find((s) => s.kind === 'signal');
+  const goalText = state.screen === 'rescued'
+    ? 'Rescued at dawn — the boat came.'
+    : state.boat
+      ? 'A sail on the pond — rescue is coming!'
+      : signal
+        ? 'The signal burns — hold on until dawn!'
+        : 'Goal · Light a Signal Fire on the shore to be rescued';
+  drawText(ctx, goalText, 646, 83, { size: 12.5, bold: true, align: 'center' });
+  // The pack: four slots along the bottom, right of the build cards.
   const slotKinds = ['wood', 'stone', 'berry', 'fang'];
   const slotNames = { wood: 'Wood', stone: 'Stone', berry: 'Berry · F', fang: 'Fang' };
-  const slotX = 470;
+  const slotX = 710;
   panel(ctx, slotX - 10, VIEW_HEIGHT - 84, 350, 70);
   state.ui.slots = {};
   slotKinds.forEach((kind, i) => {
@@ -803,33 +1039,33 @@ function drawHud(ctx, state) {
   // The build cards, bottom-left: what she can raise, what it costs, what it takes.
   state.ui.buildCards = {};
   BUILD_KINDS.forEach((kind, i) => {
-    const x = 14 + i * 118;
+    const x = 14 + i * 108;
     const y = VIEW_HEIGHT - 96;
     const cost = BUILD_COSTS[kind];
     const afford = Object.entries(cost).every(([k, n]) => player.inventory[k] >= n);
     const selected = player.selectedBuild === kind;
-    roundRect(ctx, x, y, 110, 82, 9);
+    roundRect(ctx, x, y, 100, 82, 9);
     ctx.fillStyle = selected ? 'rgba(84, 74, 34, 0.92)' : COLORS.panel;
     ctx.fill();
     ctx.strokeStyle = selected ? '#ffe9a8' : COLORS.panelEdge;
     ctx.lineWidth = selected ? 2.4 : 1.2;
     ctx.stroke();
-    roundRect(ctx, x + 6, y + 6, 15, 15, 4);
+    roundRect(ctx, x + 5, y + 6, 13, 13, 4);
     ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
     ctx.fill();
-    drawText(ctx, `${i + 1}`, x + 13.5, y + 14, { size: 10.5, color: COLORS.textDim, bold: true, align: 'center' });
-    drawText(ctx, BUILD_NAMES[kind], x + 58, y + 15, { size: 12, bold: true, align: 'center' });
-    drawText(ctx, costText(cost), x + 55, y + 38, { size: 12, color: afford ? COLORS.text : '#e88a7a', align: 'center' });
-    drawText(ctx, buildBlurb(kind), x + 55, y + 60, { size: 10.5, color: COLORS.textDim, align: 'center' });
-    state.ui.buildCards[kind] = { x, y, w: 110, h: 82 };
+    drawText(ctx, `${i + 1}`, x + 11.5, y + 13.5, { size: 10, color: COLORS.textDim, bold: true, align: 'center' });
+    drawText(ctx, BUILD_NAMES[kind], x + 55, y + 15, { size: 11, bold: true, align: 'center' });
+    drawText(ctx, costText(cost), x + 50, y + 38, { size: 11.5, color: afford ? COLORS.text : '#e88a7a', align: 'center' });
+    drawText(ctx, buildBlurb(kind), x + 50, y + 60, { size: 10.5, color: COLORS.textDim, align: 'center' });
+    state.ui.buildCards[kind] = { x, y, w: 100, h: 82 };
   });
   // The moment's prompt: what a click or a held button would do right now.
   if (state.promptText) {
-    panel(ctx, 470, VIEW_HEIGHT - 128, 350, 34);
-    drawText(ctx, state.promptText, 645, VIEW_HEIGHT - 111, { size: 13.5, align: 'center', bold: true });
+    panel(ctx, 700, VIEW_HEIGHT - 140, 350, 34);
+    drawText(ctx, state.promptText, 875, VIEW_HEIGHT - 123, { size: 13, align: 'center', bold: true });
   }
-  // A whisper of controls, bottom-right, until they are second nature.
-  drawText(ctx, 'WASD move · Mouse aim · Hold click: work · 1–4 build · F eat', 1266, VIEW_HEIGHT - 24, {
+  // A whisper of controls, top-right, until they are second nature.
+  drawText(ctx, 'WASD move · Mouse aim · Hold click: work · 1–5 build · F eat', 1266, 30, {
     size: 11.5, color: 'rgba(243, 236, 216, 0.66)', align: 'right',
   });
 }
@@ -838,6 +1074,7 @@ function costText(cost) {
   const parts = [];
   if (cost.wood) parts.push(`${cost.wood} wood`);
   if (cost.stone) parts.push(`${cost.stone} stone`);
+  if (cost.fang) parts.push(`${cost.fang} fang`);
   return parts.join(' · ');
 }
 
@@ -847,6 +1084,7 @@ function buildBlurb(kind) {
     wall: 'blocks the murk',
     torch: 'a small light',
     tent: 'rest and mend',
+    signal: 'rescue at dawn',
   }[kind];
 }
 
@@ -859,9 +1097,10 @@ function drawTitleScreen(ctx, state) {
   drawText(ctx, 'A tiny survival in a haunted hollow', 640, 276, { size: 18, color: COLORS.text, align: 'center' });
   drawText(ctx, 'Gather by day. Build before dark. The murk hounds', 640, 330, { size: 15.5, align: 'center' });
   drawText(ctx, 'will not cross firelight — so keep a fire between you.', 640, 356, { size: 15.5, align: 'center' });
+  drawText(ctx, 'Raise a Signal Fire on the shore, and the next dawn brings a boat.', 640, 384, { size: 15.5, color: '#ffe9a8', align: 'center' });
   drawText(ctx, 'WASD / arrows — walk        Mouse — aim', 640, 404, { size: 14.5, color: COLORS.textDim, align: 'center' });
   drawText(ctx, 'Hold left click — chop, mine, fight', 640, 430, { size: 14.5, color: COLORS.textDim, align: 'center' });
-  drawText(ctx, '1–4 — choose a building, click to raise it', 640, 456, { size: 14.5, color: COLORS.textDim, align: 'center' });
+  drawText(ctx, '1–5 — choose a building, click to raise it', 640, 456, { size: 14.5, color: COLORS.textDim, align: 'center' });
   drawText(ctx, 'F — eat a berry        Eat, or starve in the dark', 640, 482, { size: 14.5, color: COLORS.textDim, align: 'center' });
   drawText(ctx, 'Press ENTER or click to begin', 640, 528, { size: 17, color: '#ffe9a8', align: 'center', bold: true });
   void state;
@@ -877,4 +1116,16 @@ function drawGameOverScreen(ctx, state) {
   drawText(ctx, `You survived ${state.clock.day - 1} full day${state.clock.day - 1 === 1 ? '' : 's'} of the hollow`, 640, 372, { size: 16.5, align: 'center' });
   drawText(ctx, `Wood ${state.player.inventory.wood} · Stone ${state.player.inventory.stone} · Berries ${state.player.inventory.berry} · Fangs ${state.player.inventory.fang}`, 640, 404, { size: 14.5, color: COLORS.textDim, align: 'center' });
   drawText(ctx, 'Press R or click to try again', 640, 462, { size: 16.5, color: '#ffe9a8', align: 'center', bold: true });
+}
+
+/** The other end: the dawn the signal fire bought her, and the boat that answered it. */
+function drawRescuedScreen(ctx, state) {
+  ctx.fillStyle = 'rgba(12, 18, 30, 0.5)';
+  ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  panel(ctx, 340, 218, 600, 300);
+  drawText(ctx, 'RESCUED', 640, 282, { size: 40, color: '#ffe9a8', align: 'center', bold: true });
+  drawText(ctx, 'At dawn the boat crossed the pond and took her home.', 640, 330, { size: 16.5, align: 'center' });
+  drawText(ctx, `You survived ${state.clock.day - 1} full day${state.clock.day - 1 === 1 ? '' : 's'} of the hollow`, 640, 372, { size: 16.5, align: 'center' });
+  drawText(ctx, `Wood ${state.player.inventory.wood} · Stone ${state.player.inventory.stone} · Berries ${state.player.inventory.berry} · Fangs ${state.player.inventory.fang}`, 640, 404, { size: 14.5, color: COLORS.textDim, align: 'center' });
+  drawText(ctx, 'Press R or click to play again', 640, 462, { size: 16.5, color: '#ffe9a8', align: 'center', bold: true });
 }

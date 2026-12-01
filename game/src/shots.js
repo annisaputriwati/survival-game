@@ -4,7 +4,7 @@
 // reach, and the same seed always sits for the same portrait.
 
 import { TILE } from './config.js';
-import { addFloat, addStructure, burstParticles, structureAt, tileBlocked } from './world.js';
+import { TILE_SAND, addFloat, addStructure, burstParticles, structureAt, tileBlocked } from './world.js';
 
 /** The nearest cell to (tx, ty) where a building may stand: dry, empty, unclaimed. */
 function freeCellNear(world, tx, ty, player) {
@@ -126,6 +126,41 @@ export function stageShot(state, name) {
     ringHounds(state, 3);
     addFloat(world, player.x, player.y - 44, 'They circle the firelight…', '#cfd8f2');
     state.promptText = 'The fire keeps them back. Eat, mend, wait for dawn.';
+    return;
+  }
+  if (name === 'rescue') {
+    // Before dawn on day two, in mist: the signal fire she raised on the shore is lit,
+    // and the staged steps run long, so the game's own dawn crossing deals the boat and
+    // sails it in — the portrait is the rescue itself, not a picture of one.
+    clock.day = 2;
+    clock.hour = 4.9;
+    clock.weather = 'mist';
+    player.inventory = { wood: 4, stone: 2, berry: 3, fang: 1 };
+    player.health = 88;
+    player.hunger = 62;
+    creatures.spawnT = 1e9;
+    let shore = null;
+    let bestDist = Infinity;
+    for (let ty = 0; ty < 44; ty += 1) {
+      for (let tx = 0; tx < 64; tx += 1) {
+        if (world.tiles[ty * 64 + tx] !== TILE_SAND) continue;
+        const d = Math.hypot(tx * TILE + TILE / 2 - player.x, ty * TILE + TILE / 2 - player.y);
+        if (d < bestDist) { bestDist = d; shore = { tx, ty }; }
+      }
+    }
+    if (shore) {
+      addStructure(world, 'signal', shore.tx, shore.ty, state.rng);
+      const fire = world.structures[world.structures.length - 1];
+      state.signalArmed = true;
+      state.prevDaylight = 0;
+      // The camera centres on the keeper, so stand her back along the shore road —
+      // 370 west and 70 north of the fire — and the fire, the boat grounding beyond
+      // it and the pond fill the open right of the frame, clear of the rescue panel.
+      player.x = fire.x - 370;
+      player.y = fire.y - 70;
+      player.aimAngle = Math.atan2(world.pond.y - player.y, world.pond.x - player.x);
+    }
+    state.promptText = '';
     return;
   }
   if (name === 'camp') {
