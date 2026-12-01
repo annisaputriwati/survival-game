@@ -13,7 +13,7 @@ import { canAfford, createPlayer, movePlayer, updateVitals } from './player.js';
 import { makeRng } from './random.js';
 import { createCamera, drawScene, updateCamera } from './render.js';
 import { stageShot } from './shots.js';
-import { createWorld, updateWorld } from './world.js';
+import { addFloat, boatPoint, boatRoute, createWorld, updateWorld } from './world.js';
 
 const STEP = 1 / 60;
 const SHOT_STEPS = 42;
@@ -36,8 +36,11 @@ if (shotName) {
     input.mouse.y = state.ghost.ty * 40 + 20 - state.camera.y;
   }
   // Play the staged moment forward: in the gathering scenes her held tool lands one real
-  // swing, so chips fly and the tree comes down exactly as it would in play.
-  for (let i = 0; i < SHOT_STEPS; i += 1) {
+  // swing, so chips fly and the tree comes down exactly as it would in play. The rescue
+  // scene runs far longer: it starts before dawn, so the real dawn crossing must deal
+  // the boat and sail it in, exactly as a player's morning would.
+  const totalSteps = shotName === 'rescue' ? 900 : SHOT_STEPS;
+  for (let i = 0; i < totalSteps; i += 1) {
     if (shotName === 'day' || shotName === 'camp') input.mouse.down = i >= 2 && i <= 9;
     stepPlay(state, STEP);
   }
@@ -88,6 +91,9 @@ function newGame(gameSeed) {
     ghost: null,
     ui: {},
     deathCause: '',
+    boat: null,
+    signalArmed: false,
+    prevDaylight: 1,
   };
 }
 
@@ -100,7 +106,7 @@ function step(game, dt) {
     if (consumePress(game.input, 'Enter') || consumeClick(game.input)) game.screen = 'play';
     return;
   }
-  if (game.screen === 'over') {
+  if (game.screen === 'over' || game.screen === 'rescued') {
     updateWorld(game.world, dt);
     if (consumePress(game.input, 'KeyR') || consumeClick(game.input)) {
       const fresh = newGame(game.seed);
@@ -130,6 +136,7 @@ function stepPlay(game, dt) {
   updateVitals(player, world, clock, dt);
   updateCamera(game.camera, player);
   refreshPrompt(game);
+  tendRescue(game, dt);
   if (player.dead && game.screen === 'play') {
     game.screen = 'over';
     game.deathCause = player.hunger <= 0
@@ -171,9 +178,68 @@ function routeActions(game) {
   }
 }
 
+/**
+ * The way out, watched one step at a time. A standing signal fire arms the rescue; the
+ * first dawn that rises over it deals the boat, which sails the pond in five seconds
+ * and grounds at the shore — and if the keeper is still alive to see it, she is rescued.
+ */
+function tendRescue(game, dt) {
+  const { world, clock } = game;
+  const daylight = daylightAt(clock.hour);
+  const fire = world.structures.find((s) => s.kind === 'signal');
+  if (fire && !game.signalArmed) {
+    game.signalArmed = true;
+    addFloat(world, fire.x, fire.y - 64, 'The signal fire is lit!', '#ffe9a8');
+  }
+  if (fire && game.signalArmed && !game.boat && game.prevDaylight <= 0.35 && daylight > 0.35) {
+    const route = boatRoute(world, fire);
+    game.boat = { t: 0, from: route.from, to: route.to, x: route.from.x, y: route.from.y };
+    addFloat(world, game.player.x, game.player.y - 48, 'A sail! A boat is coming!', '#ffe9a8');
+  }
+  if (game.boat && game.boat.t < 1) {
+    game.boat.t = Math.min(1, game.boat.t + dt / 5);
+    const point = boatPoint(game.boat, game.boat.t);
+    game.boat.x = point.x;
+    game.boat.y = point.y;
+    if (game.boat.t >= 1 && !game.player.dead) game.screen = 'rescued';
+  }
+  game.prevDaylight = daylight;
+}
+
 /** Campfires and torches breathe embers into the air; the world update ages them. */
 function tendFires(game, dt) {
   for (const s of game.world.structures) {
+    if (s.kind === 'signal') {
+      // The signal fire smokes by day and sparks by night: a grey column over the shore.
+      if (game.rng() < dt * 5) {
+        game.world.particles.push({
+          x: s.x + (game.rng() - 0.5) * 9,
+          y: s.y - 30,
+          vx: (game.rng() - 0.5) * 7,
+          vy: -28 - game.rng() * 15,
+          life: 1.9,
+          maxLife: 1.9,
+          color: '#a3a8b0',
+          size: 5 + game.rng() * 4,
+          text: null,
+          float: true,
+        });
+      }
+      if (game.rng() < dt * 9) {
+        game.world.particles.push({
+          x: s.x + (game.rng() - 0.5) * 14,
+          y: s.y - 10,
+          vx: (game.rng() - 0.5) * 16,
+          vy: -40 - game.rng() * 26,
+          life: 1,
+          maxLife: 1,
+          color: game.rng() > 0.4 ? '#eda83a' : '#e06426',
+          size: 2.6,
+          text: null,
+        });
+      }
+      continue;
+    }
     if (s.kind !== 'campfire' && s.kind !== 'torch') continue;
     if (game.rng() < dt * (s.kind === 'campfire' ? 7 : 3)) {
       game.world.particles.push({
@@ -198,8 +264,13 @@ function refreshPrompt(game) {
   if (player.selectedBuild) {
     const kind = player.selectedBuild;
     const cost = BUILD_COSTS[kind];
+    const parts = [];
+    if (cost.wood) parts.push(`${cost.wood} wood`);
+    if (cost.stone) parts.push(`${cost.stone} stone`);
+    if (cost.fang) parts.push(`${cost.fang} fang`);
+    const where = kind === 'signal' ? ' on the shore' : '';
     game.promptText = canAfford(player, cost)
-      ? `Click — Raise ${BUILD_NAMES[kind]} (${cost.wood ? `${cost.wood} wood` : ''}${cost.wood && cost.stone ? ' · ' : ''}${cost.stone ? `${cost.stone} stone` : ''})`
+      ? `Click — Raise ${BUILD_NAMES[kind]}${where} (${parts.join(' · ')})`
       : `Not enough in the pack for a ${BUILD_NAMES[kind]}`;
     return;
   }

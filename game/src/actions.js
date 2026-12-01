@@ -4,13 +4,13 @@
 // keeper herself, fangs off the hounds she drives off.
 
 import {
-  BERRY_HUNGER, BUILD_COSTS, MAX_HUNGER, SWING_SECONDS, TILE, TOOL_REACH,
+  BERRY_HUNGER, BUILD_COSTS, BUILD_NAMES, MAX_HUNGER, SWING_SECONDS, TILE, TOOL_REACH,
 } from './config.js';
 import { killHound } from './creatures.js';
 import { canAfford, payCost } from './player.js';
 import {
-  NODE_YIELD, addFloat, addStructure, burstParticles, nearestNode, spawnPickup,
-  structureAt, tileBlocked, tileOf,
+  NODE_YIELD, TILE_SAND, addFloat, addStructure, burstParticles, nearestNode, spawnPickup,
+  structureAt, tileAt, tileBlocked, tileOf,
 } from './world.js';
 
 const NODE_PARTICLE_COLORS = { pine: '#3c7a4a', oak: '#5d9142', rock: '#9a9aa2', bush: '#c94f6d' };
@@ -104,13 +104,18 @@ export function ghostCell(state) {
   return tileOf(input.mouse.x + camera.x, input.mouse.y + camera.y);
 }
 
-/** May a building stand on this cell? Dry, empty, and not under the keeper's feet. */
+/**
+ * May the selected building stand on this cell? Dry, empty, and not under the keeper's
+ * feet — and a signal fire has one more law: it must stand on the shore sand, where a
+ * boat crossing the pond can see its flame.
+ */
 export function canPlaceAt(state, tx, ty) {
   const { world, player } = state;
   if (tileBlocked(world, tx, ty)) return false;
   if (structureAt(world, tx, ty)) return false;
   const cx = tx * TILE + TILE / 2;
   const cy = ty * TILE + TILE / 2;
+  if (player.selectedBuild === 'signal' && tileAt(world, cx, cy) !== TILE_SAND) return false;
   for (const node of world.nodes) {
     if (!node.gone && Math.abs(node.x - cx) < TILE && Math.abs(node.y - cy) < TILE) return false;
   }
@@ -133,6 +138,11 @@ export function tryPlaceSelected(state, rng) {
   payCost(player, cost);
   const built = addStructure(world, kind, tx, ty, rng);
   burstParticles(world, built.x, built.y, '#d9c07a', 10, rng, 100);
-  addFloat(world, built.x, built.y - 30, `${kind === 'wall' ? 'Palisade' : kind[0].toUpperCase() + kind.slice(1)} raised`, '#ffe9a8');
+  if (kind === 'signal') {
+    burstParticles(world, built.x, built.y - 10, '#eda83a', 16, rng, 150);
+    addFloat(world, built.x, built.y - 44, 'Signal Fire lit! Watch for dawn.', '#ffe9a8');
+  } else {
+    addFloat(world, built.x, built.y - 30, `${BUILD_NAMES[kind]} raised`, '#ffe9a8');
+  }
   return true;
 }

@@ -32,22 +32,24 @@ export const MEND_HEALTH_PER_SECOND = 1.5;
 export const BERRY_HUNGER = 24;
 
 /** What each building costs, in the order the build cards show them. */
-export const BUILD_KINDS = ['campfire', 'wall', 'torch', 'tent'];
+export const BUILD_KINDS = ['campfire', 'wall', 'torch', 'tent', 'signal'];
 export const BUILD_COSTS = {
   campfire: { wood: 5, stone: 3 },
   wall: { wood: 2, stone: 0 },
   torch: { wood: 2, stone: 1 },
   tent: { wood: 8, stone: 4 },
+  signal: { wood: 10, stone: 0, fang: 2 },
 };
 export const BUILD_NAMES = {
   campfire: 'Campfire',
   wall: 'Palisade Wall',
   torch: 'Torch',
   tent: 'Canvas Tent',
+  signal: 'Signal Fire',
 };
 
 /** Light radii, in pixels: where a flame pushes the dark (and the hounds) back. */
-export const LIGHT_RADII = { campfire: 185, torch: 105, tent: 0, wall: 0 };
+export const LIGHT_RADII = { campfire: 185, torch: 105, tent: 0, wall: 0, signal: 175 };
 export const KEEPER_LIGHT_RADIUS = 74;
 
 /** The murk hounds: how hard one bite lands, and how many a night may hold at once. */
@@ -59,6 +61,8 @@ export const COLORS = {
   grassLight: '#79a84f',
   grassDark: '#6d9c46',
   dirt: '#9a7d55',
+  path: '#a0825c',
+  pathDark: '#967950',
   sand: '#d9c07a',
   water: '#3e7ca6',
   waterDeep: '#35688c',
@@ -75,6 +79,10 @@ export const COLORS = {
   cloakDark: '#256662',
   skin: '#f0c297',
   hair: '#5a3a22',
+  hat: '#e3a93c',
+  hatBand: '#b8452f',
+  scarf: '#cf4436',
+  scarfDark: '#a93427',
   wood: '#a4713e',
   stone: '#9a9aa2',
   fang: '#e8e2d0',
